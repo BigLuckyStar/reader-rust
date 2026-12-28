@@ -55,6 +55,8 @@ export interface ServerBookDirList {
 
 export interface ImportServerBooksResult {
   total: number
+  foundCount?: number
+  truncated?: boolean
   successCount: number
   failCount: number
   books: Book[]
@@ -69,12 +71,71 @@ export function listServerBookDir(path = '') {
   ).then((r) => r.data)
 }
 
-export function importServerBooks(paths: string[]) {
+export function importServerBooks(paths: string[], recursive = true) {
   return http.post<ImportServerBooksResult>(
     '/importServerBooks',
-    { paths },
+    { paths, recursive },
     { timeout: 600000 },
   ).then((r) => r.data)
+}
+
+export interface BookDirWatchRule {
+  id: string
+  path: string
+  recursive: boolean
+  intervalSecs: number
+  enabled: boolean
+  createdAt: number
+  lastScanAt: number | null
+  lastFound: number
+  lastNew: number
+  lastFailed: number
+  lastError: string
+  lastFailedItems: { name: string; path: string; error: string }[]
+  knownCount: number
+  running: boolean
+}
+
+export function listBookDirWatch() {
+  return http.post<{ rules: BookDirWatchRule[] }>('/listBookDirWatch', {}).then((r) => r.data)
+}
+
+export function addBookDirWatch(payload: {
+  path: string
+  recursive: boolean
+  intervalSecs: number
+  enabled?: boolean
+  importExisting: boolean
+}) {
+  return http.post<{
+    rule: BookDirWatchRule
+    initialImport: { total: number; successCount: number; failCount: number } | null
+  }>('/addBookDirWatch', payload, { timeout: 600000 }).then((r) => r.data)
+}
+
+export function updateBookDirWatch(payload: {
+  id: string
+  enabled?: boolean
+  intervalSecs?: number
+}) {
+  return http.post<BookDirWatchRule>('/updateBookDirWatch', payload).then((r) => r.data)
+}
+
+export function deleteBookDirWatch(id: string) {
+  return http.post<{ deleted: boolean }>('/deleteBookDirWatch', { id }).then((r) => r.data)
+}
+
+export function scanBookDirWatch(id: string) {
+  return http.post<{
+    rule: BookDirWatchRule
+    scanResult: {
+      foundCount: number
+      total: number
+      successCount: number
+      failCount: number
+      failed: { name: string; path: string; error: string }[]
+    }
+  }>('/scanBookDirWatch', { id }, { timeout: 600000 }).then((r) => r.data)
 }
 
 export function deleteBook(book: Partial<Book>) {

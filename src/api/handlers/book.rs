@@ -1001,7 +1001,7 @@ async fn read_limited_multipart_field(
     Ok(bytes)
 }
 
-async fn ensure_user_local_book_limit(
+pub async fn ensure_user_local_book_limit(
     state: &AppState,
     user_ns: &str,
     incoming_book_url: &str,
@@ -1137,6 +1137,7 @@ pub struct ServerBookDirRequest {
 #[derive(Debug, Deserialize)]
 pub struct ImportServerBooksRequest {
     pub paths: Vec<String>,
+    pub recursive: Option<bool>,
 }
 
 fn split_path_list_env(value: &str) -> Vec<String> {
@@ -1154,7 +1155,7 @@ fn split_path_list_env(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn server_book_roots() -> Vec<std::path::PathBuf> {
+pub fn server_book_roots() -> Vec<std::path::PathBuf> {
     let mut roots = Vec::new();
     for key in ["TRIM_DATA_ACCESSIBLE_PATHS", "TRIM_DATA_SHARE_PATHS"] {
         if let Ok(val) = std::env::var(key) {
@@ -1192,7 +1193,7 @@ fn server_book_roots() -> Vec<std::path::PathBuf> {
     roots
 }
 
-fn canonicalize_allowed_server_path(raw: &str, roots: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+pub fn canonicalize_allowed_server_path(raw: &str, roots: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("路径不能为空".to_string());
@@ -1348,92 +1349,133 @@ pub async fn import_server_books(
         .await
         .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
 
-    if req.paths.is_empty() {
-        return Err(AppError::BadRequest("未选择任何书籍文件".to_string()));
-    }
-    if req.paths.len() > 100 {
-        return Err(AppError::BadRequest("单次最多导入 100 本，请分批导入".to_string()));
-    }
+    let recursive = req.recursive.unwrap_or(true);
+    let result = crate::service::book_watch_service::import_paths_with_dirs(
+        &state,
+        &user_ns,
+        &req.paths,
+        recursive,
+    )
+    .await
+    .map_err(AppError::BadRequest)?;
 
-    let roots = server_book_roots();
-    let mut imported = Vec::new();
-    let mut failed = Vec::new();
+    Ok(Json(ApiResponse::ok(result)))
+}
 
-    for raw in &req.paths {
-        let name = std::path::Path::new(raw)
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| raw.clone());
-        let canonical = match canonicalize_allowed_server_path(raw, &roots) {
-            Ok(p) => p,
-            Err(msg) => {
-                failed.push(serde_json::json!({"path": raw, "name": name, "error": msg}));
-                continue;
-            }
-        };
-        let lower = name.to_lowercase();
-        let is_epub = lower.ends_with(".epub");
-        if !is_epub && !lower.ends_with(".txt") {
-            failed.push(serde_json::json!({"path": raw, "name": name, "error": "只支持导入 .txt 或 .epub 文件"}));
-            continue;
-        }
-        let size = tokio::fs::metadata(&canonical).await.map(|m| m.len()).unwrap_or(0);
-        let max_bytes = if is_epub { MAX_EPUB_UPLOAD_BYTES } else { MAX_TXT_UPLOAD_BYTES };
-        if size > max_bytes as u64 {
-            let limit_mb = max_bytes / 1024 / 1024;
-            failed.push(serde_json::json!({"path": raw, "name": name, "error": format!("文件超过 {limit_mb}MB 大小限制")}));
-            continue;
-        }
-        let bytes = match tokio::fs::read(&canonical).await {
-            Ok(b) => b,
-            Err(e) => {
-                failed.push(serde_json::json!({"path": raw, "name": name, "error": format!("读取文件失败：{e}")}));
-                continue;
-            }
-        };
+#[derive(Debug, Deserialize)]
+pub struct AddBookDirWatchRequest {
+    pub path: String,
+    pub recursive: Option<bool>,
+    #[serde(rename = "intervalSecs")]
+    pub interval_secs: Option<u64>,
+    pub enabled: Option<bool>,
+    #[serde(rename = "importExisting")]
+    pub import_existing: Option<bool>,
+}
 
-        let result: Result<Book, AppError> = if is_epub {
-            match state.local_epub_book_service.import_epub_book(&user_ns, &name, &bytes).await {
-                Ok(book) => match ensure_user_local_book_limit(&state, &user_ns, &book.book_url).await {
-                    Ok(()) => state.book_service.save_book(&user_ns, book).await,
-                    Err(err) => {
-                        let _ = state.local_epub_book_service.delete_book_files(&user_ns, &book.book_url).await;
-                        Err(err)
-                    }
-                },
-                Err(e) => Err(e),
-            }
-        } else {
-            match state.local_txt_book_service.import_txt_book(&user_ns, &name, &bytes).await {
-                Ok(book) => match ensure_user_local_book_limit(&state, &user_ns, &book.book_url).await {
-                    Ok(()) => state.book_service.save_book(&user_ns, book).await,
-                    Err(err) => {
-                        let _ = state.local_txt_book_service.delete_book_files(&user_ns, &book.book_url).await;
-                        Err(err)
-                    }
-                },
-                Err(e) => Err(e),
-            }
-        };
+#[derive(Debug, Deserialize)]
+pub struct UpdateBookDirWatchRequest {
+    pub id: String,
+    pub enabled: Option<bool>,
+    #[serde(rename = "intervalSecs")]
+    pub interval_secs: Option<u64>,
+}
 
-        match result {
-            Ok(book) => imported.push(serde_json::to_value(book).unwrap_or_default()),
-            Err(e) => {
-                let msg = match &e {
-                    AppError::BadRequest(s) | AppError::NotFound(s) => s.clone(),
-                    _ => format!("{e:?}"),
-                };
-                failed.push(serde_json::json!({"path": raw, "name": name, "error": msg}));
-            }
-        }
-    }
+#[derive(Debug, Deserialize)]
+pub struct BookDirWatchIdRequest {
+    pub id: String,
+}
 
+pub async fn list_book_dir_watch(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> Result<Json<ApiResponse<Value>>, AppError> {
+    let user_ns = state
+        .user_service
+        .require_login_user_ns(auth.access_token())
+        .await
+        .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
+    let list = crate::service::book_watch_service::list_user_rules_json(&state, &user_ns).await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({ "rules": list }))))
+}
+
+pub async fn add_book_dir_watch(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<AddBookDirWatchRequest>,
+) -> Result<Json<ApiResponse<Value>>, AppError> {
+    let user_ns = state
+        .user_service
+        .require_login_user_ns(auth.access_token())
+        .await
+        .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
+    let (rule, initial) = crate::service::book_watch_service::add_watch_rule(
+        &state,
+        &user_ns,
+        &req.path,
+        req.recursive.unwrap_or(false),
+        req.interval_secs.unwrap_or(60),
+        req.enabled.unwrap_or(true),
+        req.import_existing.unwrap_or(true),
+    )
+    .await?;
+    let initial_json = initial.map(|o| o.to_json()).unwrap_or(Value::Null);
     Ok(Json(ApiResponse::ok(serde_json::json!({
-        "total": req.paths.len(),
-        "successCount": imported.len(),
-        "failCount": failed.len(),
-        "books": imported,
-        "failed": failed,
+        "rule": rule,
+        "initialImport": initial_json,
+    }))))
+}
+
+pub async fn update_book_dir_watch(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<UpdateBookDirWatchRequest>,
+) -> Result<Json<ApiResponse<Value>>, AppError> {
+    let user_ns = state
+        .user_service
+        .require_login_user_ns(auth.access_token())
+        .await
+        .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
+    let rule = crate::service::book_watch_service::update_watch_rule(
+        &state,
+        &user_ns,
+        &req.id,
+        req.enabled,
+        req.interval_secs,
+    )
+    .await?;
+    Ok(Json(ApiResponse::ok(rule)))
+}
+
+pub async fn delete_book_dir_watch(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<BookDirWatchIdRequest>,
+) -> Result<Json<ApiResponse<Value>>, AppError> {
+    let user_ns = state
+        .user_service
+        .require_login_user_ns(auth.access_token())
+        .await
+        .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
+    crate::service::book_watch_service::delete_watch_rule(&state, &user_ns, &req.id).await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({ "deleted": true }))))
+}
+
+pub async fn scan_book_dir_watch(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<BookDirWatchIdRequest>,
+) -> Result<Json<ApiResponse<Value>>, AppError> {
+    let user_ns = state
+        .user_service
+        .require_login_user_ns(auth.access_token())
+        .await
+        .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
+    let (rule, outcome) =
+        crate::service::book_watch_service::scan_watch_rule_manual(&state, &user_ns, &req.id).await?;
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "rule": rule,
+        "scanResult": outcome.to_json(),
     }))))
 }
 

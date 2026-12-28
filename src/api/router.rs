@@ -128,6 +128,26 @@ pub fn build_router(state: AppState) -> Router {
             "/reader3/importServerBooks",
             post(handlers::import_server_books),
         )
+        .route(
+            "/reader3/listBookDirWatch",
+            post(handlers::list_book_dir_watch),
+        )
+        .route(
+            "/reader3/addBookDirWatch",
+            post(handlers::add_book_dir_watch),
+        )
+        .route(
+            "/reader3/updateBookDirWatch",
+            post(handlers::update_book_dir_watch),
+        )
+        .route(
+            "/reader3/deleteBookDirWatch",
+            post(handlers::delete_book_dir_watch),
+        )
+        .route(
+            "/reader3/scanBookDirWatch",
+            post(handlers::scan_book_dir_watch),
+        )
         .route("/reader3/saveBook", post(handlers::save_book))
         .route("/reader3/saveBooks", post(handlers::save_books))
         .route("/reader3/setBookSource", post(handlers::set_book_source))

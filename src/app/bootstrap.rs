@@ -74,6 +74,8 @@ pub async fn run() -> anyhow::Result<()> {
         update_service,
     };
 
+    crate::service::book_watch_service::spawn_background_scanner(state.clone());
+
     let app: Router = api::router::build_router(state);
 
     let addr = SocketAddr::new(cfg.server_host.parse()?, cfg.server_port);
