@@ -1,0 +1,16 @@
+appname = reader-rust-docker
+version = 1.0.8
+display_name = Reader Rust (Docker)
+desc = 「阅读3.0」书源阅读服务端 Rust 版（Docker 容器封装）。首次启动会自动拉取 givenge/reader-rust:latest 镜像，请确保 NAS 已配置可用的 Docker 镜像加速。首次打开请注册账号，首个注册用户自动成为管理员。
+platform = x86
+source = thirdparty
+maintainer = BigLuckyStar
+distributor = BigLuckyStar
+maintainer_url = https://github.com/BigLuckyStar/reader-rust
+service_port = 8081
+checkport = false
+ctl_stop = true
+os_min_version = 1.1.8
+desktop_uidir = ui
+desktop_applaunchname = reader-rust-docker.Application
+changelog = Docker Compose 版飞牛 fnOS 应用包（镜像 givenge/reader-rust:latest）。

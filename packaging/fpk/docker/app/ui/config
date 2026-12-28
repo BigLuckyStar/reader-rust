@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "reader-rust-docker.Application": {
+      "title": "Reader Rust",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "8081",
+      "url": "/",
+      "allUsers": true
+    }
+  }
+}

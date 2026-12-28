@@ -28,3 +28,9 @@ playwright-report/
 test-results/
 .superpowers/
 .codegraph/
+
+# fnOS FPK build staging & artifacts
+dist-fpk/
+packaging/fpk/.tools/
+packaging/fpk/native/app/server/
+packaging/fpk/native/app/www/

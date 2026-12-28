@@ -1,0 +1,12 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "reader-rust",
+        "permission": {
+          "rw": ["reader-rust"]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "stepTitle": "初始化设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "Docker 版将在首次启动时拉取 givenge/reader-rust:latest（约 15MB）。若拉取失败，请先在「Docker → 镜像仓库设置」中配置国内镜像加速地址。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "服务端口",
+        "initValue": "8081",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入端口号"
+          },
+          {
+            "pattern": "^[0-9]{4,5}$",
+            "message": "请输入 4-5 位数字端口（1024-65535）"
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,31 @@
+[
+  {
+    "stepTitle": "初始化设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "Reader Rust 原生版（无需 Docker）。默认端口 8080，若与 NAS 上其他服务冲突可在此修改。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "服务端口",
+        "initValue": "8080",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入端口号"
+          },
+          {
+            "pattern": "^[0-9]{4,5}$",
+            "message": "请输入 4-5 位数字端口（1024-65535）"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "安装后点击桌面图标打开，首次注册的账号将自动成为管理员。书籍与书源数据保存在应用数据目录（@appdata/reader-rust/storage）。"
+      }
+    ]
+  }
+]

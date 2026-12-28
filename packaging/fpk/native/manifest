@@ -1,0 +1,16 @@
+appname = reader-rust
+version = 1.0.8
+display_name = Reader Rust
+desc = 「阅读3.0」书源阅读服务端 Rust 重构版（原生 musl 静态编译，无需 Docker）。支持书源管理、内容解析、本地 TXT/EPUB、RSS 订阅与 TTS 朗读。首次打开请注册账号，首个注册用户自动成为管理员。
+platform = x86
+source = thirdparty
+maintainer = BigLuckyStar
+distributor = BigLuckyStar
+maintainer_url = https://github.com/BigLuckyStar/reader-rust
+service_port = 8080
+checkport = true
+ctl_stop = true
+os_min_version = 1.1.8
+desktop_uidir = ui
+desktop_applaunchname = reader-rust.Application
+changelog = 飞牛 fnOS 原生应用包：基于 v1.0.8（含 TTS br 换行修复），自带前端静态资源与 musl 静态后端。

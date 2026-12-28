@@ -1,0 +1,21 @@
+services:
+  reader-rust:
+    image: givenge/reader-rust:latest
+    container_name: reader-rust-fpk
+    restart: unless-stopped
+    ports:
+      - "${wizard_port:-8081}:8080"
+    environment:
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8080
+      - DATABASE_URL=sqlite:/app/storage/reader.db?mode=rwc
+      - STORAGE_DIR=/app/storage
+      - ASSETS_DIR=/app/storage/assets
+      - WEB_ROOT=/app/web/dist
+      - TZ=Asia/Shanghai
+    volumes:
+      - reader-rust-storage:/app/storage
+
+volumes:
+  reader-rust-storage:
+    name: reader-rust-storage

@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "reader-rust.Application": {
+      "title": "Reader Rust",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "url": "/",
+      "allUsers": true,
+      "port": "8080"
+    }
+  }
+}

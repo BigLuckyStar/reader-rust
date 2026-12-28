@@ -1,0 +1,11 @@
+#!/bin/bash
+mkdir -p "${TRIM_PKGETC}"
+CONF_FILE="${TRIM_PKGETC}/settings.conf"
+PORT_VALUE="${wizard_port:-8080}"
+if [ -f "${CONF_FILE}" ]; then
+    grep -v -E '^(PORT|wizard_port)=' "${CONF_FILE}" > "${CONF_FILE}.tmp" 2>/dev/null || true
+    mv "${CONF_FILE}.tmp" "${CONF_FILE}"
+fi
+echo "PORT=${PORT_VALUE}" >> "${CONF_FILE}"
+chmod +x "${TRIM_APPDEST}/server/reader-rust" 2>/dev/null || true
+exit 0
