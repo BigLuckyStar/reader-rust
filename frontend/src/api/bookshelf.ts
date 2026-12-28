@@ -38,6 +38,45 @@ export function uploadEpubBook(file: File) {
   }).then((r) => r.data)
 }
 
+export interface ServerBookEntry {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+}
+
+export interface ServerBookDirList {
+  path: string
+  parent: string | null
+  roots: string[]
+  accessiblePaths: string[]
+  entries: ServerBookEntry[]
+}
+
+export interface ImportServerBooksResult {
+  total: number
+  successCount: number
+  failCount: number
+  books: Book[]
+  failed: { path: string; name: string; error: string }[]
+}
+
+export function listServerBookDir(path = '') {
+  return http.post<ServerBookDirList>(
+    '/listServerBookDir',
+    { path },
+    { timeout: 30000 },
+  ).then((r) => r.data)
+}
+
+export function importServerBooks(paths: string[]) {
+  return http.post<ImportServerBooksResult>(
+    '/importServerBooks',
+    { paths },
+    { timeout: 600000 },
+  ).then((r) => r.data)
+}
+
 export function deleteBook(book: Partial<Book>) {
   return http.post<string>('/deleteBook', book).then((r) => r.data)
 }

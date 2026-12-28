@@ -1129,6 +1129,314 @@ pub async fn upload_epub_book(
     )))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ServerBookDirRequest {
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportServerBooksRequest {
+    pub paths: Vec<String>,
+}
+
+fn split_path_list_env(value: &str) -> Vec<String> {
+    value
+        .split(|c: char| {
+            if cfg!(windows) {
+                c == ';' || c == '\n' || c == ','
+            } else {
+                c == ':' || c == '\n' || c == ','
+            }
+        })
+        .map(|s| s.trim().trim_matches('"').trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn server_book_roots() -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    for key in ["TRIM_DATA_ACCESSIBLE_PATHS", "TRIM_DATA_SHARE_PATHS"] {
+        if let Ok(val) = std::env::var(key) {
+            for p in split_path_list_env(&val) {
+                roots.push(std::path::PathBuf::from(p));
+            }
+        }
+    }
+    for cand in ["/vol1", "/vol2", "/vol3", "/vol4", "/mnt"] {
+        let p = std::path::PathBuf::from(cand);
+        if p.is_dir() && !roots.iter().any(|r| r == &p) {
+            roots.push(p);
+        }
+    }
+    if let Ok(app_vol) = std::env::var("TRIM_APPDEST_VOL") {
+        let p = std::path::PathBuf::from(app_vol);
+        if p.is_dir() && !roots.iter().any(|r| r == &p) {
+            roots.push(p);
+        }
+    }
+    if let Ok(storage) = std::env::var("STORAGE_DIR") {
+        let p = std::path::PathBuf::from(storage);
+        if !roots.iter().any(|r| r == &p) {
+            roots.push(p);
+        }
+    }
+    if cfg!(windows) {
+        for drive in ["C:\\", "D:\\"] {
+            let p = std::path::PathBuf::from(drive);
+            if p.is_dir() && !roots.iter().any(|r| r == &p) {
+                roots.push(p);
+            }
+        }
+    }
+    roots
+}
+
+fn canonicalize_allowed_server_path(raw: &str, roots: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("路径不能为空".to_string());
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("请使用绝对路径（例如 /vol1/1000/电子书）".to_string());
+    }
+    let canonical = std::fs::canonicalize(&path)
+        .map_err(|_| format!("目录或文件不存在，或当前应用无权访问：{trimmed}"))?;
+    let allowed = roots.iter().any(|r| {
+        std::fs::canonicalize(r)
+            .map(|cr| canonical.starts_with(&cr))
+            .unwrap_or(false)
+    });
+    if !allowed {
+        return Err(format!("路径超出允许访问的 NAS 数据目录范围：{trimmed}"));
+    }
+    Ok(canonical)
+}
+
+pub async fn list_server_book_dir(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<ServerBookDirRequest>,
+) -> Result<Json<ApiResponse<Value>>, AppError> {
+    state
+        .user_service
+        .require_login_user_ns(auth.access_token())
+        .await
+        .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
+
+    let roots = server_book_roots();
+    let root_strings: Vec<String> = roots
+        .iter()
+        .filter_map(|r| std::fs::canonicalize(r).ok())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect();
+    let mut root_strings_dedup = root_strings;
+    root_strings_dedup.sort();
+    root_strings_dedup.dedup();
+
+    let accessible_paths: Vec<String> = std::env::var("TRIM_DATA_ACCESSIBLE_PATHS")
+        .ok()
+        .map(|v| split_path_list_env(&v))
+        .unwrap_or_default();
+
+    let (current_str, entries, parent_str): (String, Vec<Value>, Option<String>) =
+        if let Some(raw) = req.path.as_deref().filter(|s| !s.trim().is_empty()) {
+            let canonical = canonicalize_allowed_server_path(raw, &roots).map_err(AppError::BadRequest)?;
+            if !canonical.is_dir() {
+                return Err(AppError::BadRequest(format!("不是目录：{raw}")));
+            }
+            let cur_str = canonical.to_string_lossy().to_string();
+            let parent = canonical.parent().and_then(|p| {
+                let p_str = p.to_string_lossy().to_string();
+                if p == canonical {
+                    return None;
+                }
+                let within_root = root_strings_dedup.iter().any(|r| {
+                    let r_norm = r.trim_end_matches('/');
+                    p_str == r_norm || p_str.starts_with(&(r_norm.to_string() + "/"))
+                });
+                if within_root { Some(p_str) } else { None }
+            });
+            let list = read_server_book_entries(&canonical).await?;
+            (cur_str, list, parent)
+        } else {
+            // Default landing directory: prefer first accessible share/auth dir that is directly listable
+            let mut chosen = roots.first().cloned();
+            for r in &roots {
+                if tokio::fs::read_dir(r).await.is_ok() {
+                    chosen = Some(r.clone());
+                    break;
+                }
+            }
+            let chosen = chosen.ok_or_else(|| {
+                AppError::BadRequest("没有可浏览的 NAS 目录，请先在应用中心授权文件夹".to_string())
+            })?;
+            let chosen = canonicalize_allowed_server_path(&chosen.to_string_lossy(), &roots).map_err(AppError::BadRequest)?;
+            let cur_str = chosen.to_string_lossy().to_string();
+            let list = read_server_book_entries(&chosen).await?;
+            (cur_str, list, None)
+        };
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "path": current_str,
+        "parent": parent_str,
+        "roots": root_strings_dedup,
+        "accessiblePaths": accessible_paths,
+        "entries": entries,
+    }))))
+}
+
+async fn read_server_book_entries(dir: &std::path::Path) -> Result<Vec<Value>, AppError> {
+    let mut rd = tokio::fs::read_dir(dir).await.map_err(|e| {
+        AppError::BadRequest(format!(
+            "读取目录失败（{}）：{}。请在飞牛「应用中心 → Reader Rust → 权限/文件夹访问」中给应用授权该目录并重启应用。",
+            dir.display(),
+            e
+        ))
+    })?;
+    let mut entries = Vec::new();
+    while let Some(entry) = rd.next_entry().await.map_err(|e| AppError::BadRequest(e.to_string()))? {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let ft = match entry.file_type().await {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if ft.is_dir() {
+            entries.push(serde_json::json!({
+                "name": name,
+                "path": entry.path().to_string_lossy(),
+                "isDir": true,
+                "size": 0,
+            }));
+        } else if ft.is_file() {
+            let lower = name.to_lowercase();
+            if lower.ends_with(".txt") || lower.ends_with(".epub") {
+                let size = entry.metadata().await.map(|m| m.len()).unwrap_or(0);
+                entries.push(serde_json::json!({
+                    "name": name,
+                    "path": entry.path().to_string_lossy(),
+                    "isDir": false,
+                    "size": size,
+                }));
+            }
+        }
+    }
+    entries.sort_by(|a, b| {
+        let ad = a.get("isDir").and_then(|v| v.as_bool()).unwrap_or(false);
+        let bd = b.get("isDir").and_then(|v| v.as_bool()).unwrap_or(false);
+        bd.cmp(&ad).then_with(|| {
+            let an = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            let bn = b.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            an.cmp(&bn)
+        })
+    });
+    Ok(entries)
+}
+
+pub async fn import_server_books(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<ImportServerBooksRequest>,
+) -> Result<Json<ApiResponse<Value>>, AppError> {
+    let user_ns = state
+        .user_service
+        .require_login_user_ns(auth.access_token())
+        .await
+        .map_err(|_| AppError::BadRequest("NEED_LOGIN".to_string()))?;
+
+    if req.paths.is_empty() {
+        return Err(AppError::BadRequest("未选择任何书籍文件".to_string()));
+    }
+    if req.paths.len() > 100 {
+        return Err(AppError::BadRequest("单次最多导入 100 本，请分批导入".to_string()));
+    }
+
+    let roots = server_book_roots();
+    let mut imported = Vec::new();
+    let mut failed = Vec::new();
+
+    for raw in &req.paths {
+        let name = std::path::Path::new(raw)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| raw.clone());
+        let canonical = match canonicalize_allowed_server_path(raw, &roots) {
+            Ok(p) => p,
+            Err(msg) => {
+                failed.push(serde_json::json!({"path": raw, "name": name, "error": msg}));
+                continue;
+            }
+        };
+        let lower = name.to_lowercase();
+        let is_epub = lower.ends_with(".epub");
+        if !is_epub && !lower.ends_with(".txt") {
+            failed.push(serde_json::json!({"path": raw, "name": name, "error": "只支持导入 .txt 或 .epub 文件"}));
+            continue;
+        }
+        let size = tokio::fs::metadata(&canonical).await.map(|m| m.len()).unwrap_or(0);
+        let max_bytes = if is_epub { MAX_EPUB_UPLOAD_BYTES } else { MAX_TXT_UPLOAD_BYTES };
+        if size > max_bytes as u64 {
+            let limit_mb = max_bytes / 1024 / 1024;
+            failed.push(serde_json::json!({"path": raw, "name": name, "error": format!("文件超过 {limit_mb}MB 大小限制")}));
+            continue;
+        }
+        let bytes = match tokio::fs::read(&canonical).await {
+            Ok(b) => b,
+            Err(e) => {
+                failed.push(serde_json::json!({"path": raw, "name": name, "error": format!("读取文件失败：{e}")}));
+                continue;
+            }
+        };
+
+        let result: Result<Book, AppError> = if is_epub {
+            match state.local_epub_book_service.import_epub_book(&user_ns, &name, &bytes).await {
+                Ok(book) => match ensure_user_local_book_limit(&state, &user_ns, &book.book_url).await {
+                    Ok(()) => state.book_service.save_book(&user_ns, book).await,
+                    Err(err) => {
+                        let _ = state.local_epub_book_service.delete_book_files(&user_ns, &book.book_url).await;
+                        Err(err)
+                    }
+                },
+                Err(e) => Err(e),
+            }
+        } else {
+            match state.local_txt_book_service.import_txt_book(&user_ns, &name, &bytes).await {
+                Ok(book) => match ensure_user_local_book_limit(&state, &user_ns, &book.book_url).await {
+                    Ok(()) => state.book_service.save_book(&user_ns, book).await,
+                    Err(err) => {
+                        let _ = state.local_txt_book_service.delete_book_files(&user_ns, &book.book_url).await;
+                        Err(err)
+                    }
+                },
+                Err(e) => Err(e),
+            }
+        };
+
+        match result {
+            Ok(book) => imported.push(serde_json::to_value(book).unwrap_or_default()),
+            Err(e) => {
+                let msg = match &e {
+                    AppError::BadRequest(s) | AppError::NotFound(s) => s.clone(),
+                    _ => format!("{e:?}"),
+                };
+                failed.push(serde_json::json!({"path": raw, "name": name, "error": msg}));
+            }
+        }
+    }
+
+    Ok(Json(ApiResponse::ok(serde_json::json!({
+        "total": req.paths.len(),
+        "successCount": imported.len(),
+        "failCount": failed.len(),
+        "books": imported,
+        "failed": failed,
+    }))))
+}
+
 pub async fn save_book(
     State(state): State<AppState>,
     auth: AuthContext,

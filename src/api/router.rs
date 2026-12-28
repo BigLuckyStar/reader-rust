@@ -120,6 +120,14 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/reader3/uploadTxtBook", post(handlers::upload_txt_book))
         .route("/reader3/uploadEpubBook", post(handlers::upload_epub_book))
+        .route(
+            "/reader3/listServerBookDir",
+            post(handlers::list_server_book_dir),
+        )
+        .route(
+            "/reader3/importServerBooks",
+            post(handlers::import_server_books),
+        )
         .route("/reader3/saveBook", post(handlers::save_book))
         .route("/reader3/saveBooks", post(handlers::save_books))
         .route("/reader3/setBookSource", post(handlers::set_book_source))
