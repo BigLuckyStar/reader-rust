@@ -52,6 +52,22 @@
           <button @click="$emit('pitch-change', 0.1)">+</button>
         </div>
       </div>
+      <div class="tts-volume-bar">
+        <span class="tts-label tts-volume-label">音量</span>
+        <button type="button" :disabled="volume <= 0" aria-label="降低音量" @click="adjustVolume(-0.1)">-</button>
+        <input
+          class="tts-volume-slider"
+          type="range"
+          min="0"
+          max="100"
+          step="5"
+          :value="volumePercent"
+          aria-label="朗读音量"
+          @input="onVolumeInput"
+        >
+        <span class="tts-volume-value" title="点击静音或恢复音量" @click="toggleMute">{{ volumePercent }}%</span>
+        <button type="button" :disabled="volume >= 1" aria-label="增大音量" @click="adjustVolume(0.1)">+</button>
+      </div>
       <div class="tts-timer-row">
         <span class="tts-label">定时停止</span>
         <div class="tts-timer-actions">
@@ -67,9 +83,10 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import type { ThemePreset } from '../../stores/reader'
 
-defineProps<{
+const props = defineProps<{
   show: boolean
   theme: ThemePreset | { popup: string; fontColor: string }
   chapterTitle?: string
@@ -82,6 +99,7 @@ defineProps<{
   voiceName: string
   rate: number
   pitch: number
+  volume: number
   supportsPitch: boolean
   openaiModel: string
   openaiVoice: string
@@ -90,7 +108,7 @@ defineProps<{
   timerText: string
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   close: []
   prev: []
   'toggle-play': []
@@ -100,8 +118,34 @@ defineEmits<{
   'openai-voice-change': [value: string]
   'rate-change': [delta: number]
   'pitch-change': [delta: number]
+  'volume-change': [value: number]
   'timer-change': [minutes: number]
 }>()
+
+const lastNonZeroVolume = ref(props.volume > 0 ? props.volume : 1)
+const volumePercent = computed(() => Math.round(Math.max(0, Math.min(1, props.volume)) * 100))
+
+function clampVolume(value: number) {
+  return Math.round(Math.max(0, Math.min(1, value)) * 100) / 100
+}
+
+function adjustVolume(delta: number) {
+  emit('volume-change', clampVolume(props.volume + delta))
+}
+
+function onVolumeInput(event: Event) {
+  const raw = Number((event.target as HTMLInputElement).value)
+  emit('volume-change', clampVolume(raw / 100))
+}
+
+function toggleMute() {
+  if (props.volume > 0) {
+    lastNonZeroVolume.value = props.volume
+    emit('volume-change', 0)
+  } else {
+    emit('volume-change', clampVolume(lastNonZeroVolume.value || 1))
+  }
+}
 </script>
 
 <style scoped>
@@ -232,6 +276,57 @@ defineEmits<{
   background: var(--color-primary);
   color: #fff;
   cursor: pointer;
+}
+
+.tts-volume-bar {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.04);
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.tts-volume-label {
+  flex-shrink: 0;
+}
+
+.tts-volume-bar button {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.tts-volume-bar button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tts-volume-slider {
+  flex: 1;
+  min-width: 60px;
+  height: 28px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.tts-volume-value {
+  min-width: 44px;
+  flex-shrink: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
 }
 
 .tts-label {

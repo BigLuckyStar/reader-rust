@@ -143,6 +143,7 @@ interface SpeechConfig {
   voiceName: string
   speechRate: number
   speechPitch: number
+  speechVolume: number
   stopAfterMinutes: number
   openaiSource: OpenAISpeechSource
   openaiBaseUrl: string
@@ -158,6 +159,7 @@ const defaultSpeechConfig: SpeechConfig = {
   voiceName: '',
   speechRate: 1,
   speechPitch: 1,
+  speechVolume: 1,
   stopAfterMinutes: 0,
   openaiSource: 'browser',
   openaiBaseUrl: DEFAULT_OPENAI_BASE_URL,
@@ -168,10 +170,20 @@ const defaultSpeechConfig: SpeechConfig = {
   openaiRequestMode: 'chunked',
 }
 
+function normalizeSpeechVolume(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(num)) return 1
+  return Math.round(Math.max(0, Math.min(1, num)) * 100) / 100
+}
+
 function loadSpeechConfig(): SpeechConfig {
   try {
     const saved = localStorage.getItem('reader-speechConfig')
-    if (saved) return { ...defaultSpeechConfig, ...JSON.parse(saved) }
+    if (saved) {
+      const merged = { ...defaultSpeechConfig, ...JSON.parse(saved) }
+      merged.speechVolume = normalizeSpeechVolume(merged.speechVolume)
+      return merged
+    }
   } catch { /* ignore */ }
   return { ...defaultSpeechConfig }
 }
@@ -634,6 +646,14 @@ export const useReaderStore = defineStore('reader', () => {
     saveSpeechConfig()
   }
 
+  function setSpeechVolume(volume: number) {
+    speechConfig.speechVolume = normalizeSpeechVolume(volume)
+    if (currentOpenAIAudio) {
+      currentOpenAIAudio.volume = speechConfig.speechVolume
+    }
+    saveSpeechConfig()
+  }
+
   function buildOpenAIAudioCacheKey(rawText: string) {
     return [
       speechConfig.openaiSource,
@@ -781,11 +801,13 @@ export const useReaderStore = defineStore('reader', () => {
     utterance.voice = selectedVoice || null
     utterance.rate = speechConfig.speechRate
     utterance.pitch = speechConfig.speechPitch
+    utterance.volume = speechConfig.speechVolume
     logTTS('system speak queued', {
       sessionId,
       voice: utterance.voice?.name || utterance.lang,
       rate: utterance.rate,
       pitch: utterance.pitch,
+      volume: utterance.volume,
       text: rawText.slice(0, 80),
     })
 
@@ -986,6 +1008,7 @@ export const useReaderStore = defineStore('reader', () => {
       isSpeechLoading.value = false
       currentOpenAIAudioUrl = URL.createObjectURL(blob)
       const audio = new Audio(currentOpenAIAudioUrl)
+      audio.volume = speechConfig.speechVolume
       currentOpenAIAudio = audio
       currentOpenAIAbortController = null
 
@@ -1600,7 +1623,7 @@ export const useReaderStore = defineStore('reader', () => {
     isSpeaking, isSpeechLoading, isPaused, startTTS, pauseTTS, stopTTS,
     voiceList, speechConfig, speechStopAt, speechProviderLabel, openAISpeechConfigured,
     systemTtsNativeEventsReliable,
-    fetchVoices, setVoiceName, setSpeechProvider, setSpeechRate, setSpeechPitch, setSpeechStopTimer, clearSpeechStopTimer,
+    fetchVoices, setVoiceName, setSpeechProvider, setSpeechRate, setSpeechPitch, setSpeechVolume, setSpeechStopTimer, clearSpeechStopTimer,
     setOpenAISpeechSource, setOpenAISpeechBaseUrl, setOpenAISpeechApiKey, setOpenAISpeechModel, setOpenAISpeechVoice, setOpenAISpeechFormat, setOpenAISpeechRequestMode, preloadOpenAITTS,
     displayContent, processContentForDisplay,
     isAutoScrolling,

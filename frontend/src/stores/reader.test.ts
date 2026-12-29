@@ -76,4 +76,18 @@ describe('reader local txt chapters', () => {
       refresh: 0,
     })
   })
+
+  it('sets, clamps and persists speech volume', () => {
+    const readerStore = useReaderStore()
+    expect(readerStore.speechConfig.speechVolume).toBe(1)
+
+    readerStore.setSpeechVolume(0.35)
+    expect(readerStore.speechConfig.speechVolume).toBe(0.35)
+    expect(JSON.parse(localStorage.getItem('reader-speechConfig') || '{}').speechVolume).toBe(0.35)
+
+    readerStore.setSpeechVolume(1.5)
+    expect(readerStore.speechConfig.speechVolume).toBe(1)
+    readerStore.setSpeechVolume(-0.2)
+    expect(readerStore.speechConfig.speechVolume).toBe(0)
+  })
 })

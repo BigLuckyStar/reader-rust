@@ -83,6 +83,7 @@
       :voice-name="store.speechConfig.voiceName"
       :rate="store.speechConfig.speechRate"
       :pitch="store.speechConfig.speechPitch"
+      :volume="store.speechConfig.speechVolume"
       :supports-pitch="store.speechConfig.provider === 'system'"
       :openai-model="store.speechConfig.openaiModel"
       :openai-voice="store.speechConfig.openaiVoice"
@@ -98,6 +99,7 @@
       @openai-voice-change="changeOpenAIVoice"
       @rate-change="adjustSpeechRate"
       @pitch-change="adjustSpeechPitch"
+      @volume-change="changeSpeechVolume"
       @timer-change="setSpeechTimer"
     />
 
@@ -1603,6 +1605,15 @@ function adjustSpeechPitch(delta: number) {
   ttsPanelDismissed.value = false
   showTTSPanel.value = true
   if (store.isSpeaking && !store.isPaused) {
+    restartSpeechFromCurrentParagraph()
+  }
+}
+
+function changeSpeechVolume(value: number) {
+  store.setSpeechVolume(value)
+  ttsPanelDismissed.value = false
+  showTTSPanel.value = true
+  if (store.speechConfig.provider === 'system' && store.isSpeaking && !store.isPaused) {
     restartSpeechFromCurrentParagraph()
   }
 }
